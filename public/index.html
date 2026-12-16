@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <title>Римские цифры — ЛР3</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 480px; margin: 60px auto; }
+    input, button { font-size: 18px; padding: 6px 10px; }
+    #result { margin-top: 20px; font-size: 22px; }
+    .error { color: #c0392b; }
+  </style>
+</head>
+<body>
+  <h1>Перевод в римские цифры</h1>
+  <p>Введите целое число от 1 до 3999.</p>
+  <form id="form">
+    <input id="number" placeholder="например, 1994" autocomplete="off">
+    <button type="submit">Перевести</button>
+  </form>
+  <div id="result"></div>
+  <script>
+    document.getElementById('form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const value = document.getElementById('number').value;
+      const out = document.getElementById('result');
+      const res = await fetch('/api/v1/roman?number=' + encodeURIComponent(value));
+      const body = await res.json();
+      if (res.ok) {
+        out.className = '';
+        out.textContent = body.data.number + ' = ' + body.data.roman;
+      } else {
+        out.className = 'error';
+        out.textContent = 'Ошибка ' + res.status + ': ' + body.error.message;
+      }
+    });
+    // если страница открыта как /?number=1994 — сразу показываем результат
+    const preset = new URLSearchParams(location.search).get('number');
+    if (preset !== null) {
+      document.getElementById('number').value = preset;
+      document.getElementById('form').requestSubmit();
+    }
+  </script>
+</body>
+</html>

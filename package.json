@@ -1,0 +1,21 @@
+{
+  "name": "trpo-pizzeria",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ТРПО, вариант 27 «Пиццерия»: сервер на Node.js + Express. ЛР3 — перевод числа в римские цифры.",
+  "main": "src/server.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test tests/roman.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "author": "Мороз Д.А., гр. 2521",
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
