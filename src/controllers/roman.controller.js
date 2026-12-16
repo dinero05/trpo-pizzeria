@@ -1,25 +1,29 @@
 const { toRoman, MIN, MAX } = require('../services/roman.service');
 const { ApiError } = require('../middleware/errors');
 
+const fail = (status, code, message, fieldMessage) =>
+  new ApiError(status, code, message, [{ field: 'number', message: fieldMessage }]);
+
 // Проверяем ввод: только целое число без пробелов, точек и букв
 function parseNumber(raw) {
   if (raw === undefined || raw === null || raw === '') {
-    throw new ApiError(400, 'VALIDATION_ERROR', 'Не передано число',
-      [{ field: 'number', message: 'Параметр number обязателен' }]);
+    throw fail(400, 'VALIDATION_ERROR', 'Не передано число',
+      'Параметр number обязателен');
   }
   if (Array.isArray(raw) || typeof raw === 'object' || typeof raw === 'boolean') {
-    throw new ApiError(400, 'VALIDATION_ERROR', 'Передано несколько значений или неверный тип',
-      [{ field: 'number', message: 'Нужно одно целое число' }]);
+    throw fail(400, 'VALIDATION_ERROR', 'Передано несколько значений или неверный тип',
+      'Нужно одно целое число');
   }
   const text = String(raw).trim();
   if (!/^[+-]?\d+$/.test(text)) {
-    throw new ApiError(400, 'VALIDATION_ERROR', 'Значение не является целым числом',
-      [{ field: 'number', message: `«${raw}» не является целым числом` }]);
+    throw fail(400, 'VALIDATION_ERROR', 'Значение не является целым числом',
+      `«${raw}» не является целым числом`);
   }
   const number = Number(text);
   if (number < MIN || number > MAX) {
-    throw new ApiError(400, 'NUMBER_OUT_OF_RANGE', `Число должно быть в диапазоне от ${MIN} до ${MAX}`,
-      [{ field: 'number', message: `${text} вне диапазона [${MIN}, ${MAX}]` }]);
+    throw fail(400, 'NUMBER_OUT_OF_RANGE',
+      `Число должно быть в диапазоне от ${MIN} до ${MAX}`,
+      `${text} вне диапазона [${MIN}, ${MAX}]`);
   }
   return number;
 }
