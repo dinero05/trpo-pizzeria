@@ -50,4 +50,6 @@ src/
   middleware/errors.js   единый формат ошибок
 public/index.html        клиентская форма
 tests/                   автотесты (node:test)
+db/schema.sql            создание БД MySQL пиццерии (ЛР2, понадобится в ЛР4)
+db/seed.sql              учебные данные
 ```
