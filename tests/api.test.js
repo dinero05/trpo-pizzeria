@@ -202,3 +202,10 @@ test('Middleware 429 TOO MANY REQUESTS: ручной лимитер на /api/v1
     }
   }
 });
+
+test('GET /health возвращает статус ok и состояние БД', async () => {
+  const h = await req('GET', '/health');
+  assert.equal(h.status, 200);
+  assert.equal(h.json.status, 'ok');
+  assert.equal(h.json.db.initialized, true);
+});

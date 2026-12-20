@@ -4,6 +4,7 @@ const express = require('express');
 const yaml = require('js-yaml');
 const swaggerUi = require('swagger-ui-express');
 const config = require('./config');
+const db = require('./db');
 const { createRateLimiter } = require('./middleware/rateLimit');
 const { notFound, errorHandler } = require('./middleware/errors');
 
@@ -18,6 +19,25 @@ const app = express();
 app.set('trust proxy', config.trustProxy);
 app.use(express.json());
 app.use(express.static(path.join(__dirname, '..', 'public')));
+
+// ЛР5: healthcheck для Docker и Render
+app.get('/health', async (req, res) => {
+  try {
+    await db.query('SELECT 1 AS ok');
+    return res.status(200).json({
+      status: 'ok',
+      uptime: Math.round(process.uptime()),
+      timestamp: new Date().toISOString(),
+      db: db.getDbInfo(),
+    });
+  } catch (err) {
+    return res.status(503).json({
+      status: 'error',
+      timestamp: new Date().toISOString(),
+      message: err.message,
+    });
+  }
+});
 
 // Документация OpenAPI (Swagger UI на /docs и исходник на /openapi.yaml)
 const openapiPath = path.join(__dirname, '..', 'openapi.yaml');
