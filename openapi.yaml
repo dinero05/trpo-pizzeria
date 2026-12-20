@@ -1,0 +1,516 @@
+openapi: 3.0.3
+info:
+  title: Pizzeria REST API (ТРПО, вариант 27)
+  description: |
+    Серверное ПО «Пиццерия» (ЛР3 + ЛР4): учёт меню пицц и заказов клиентов с автоматическим расчётом
+    стоимости и времени приготовления, ролевой моделью доступа (USER, OPERATOR, ADMIN),
+    middleware 403 FORBIDDEN и ручным middleware 429 TOO MANY REQUESTS.
+  version: 1.0.0
+servers:
+  - url: http://localhost:3000
+    description: Локальный сервер
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  headers:
+    X-RateLimit-Limit:
+      description: Максимальное число запросов в текущем окне
+      schema: { type: integer }
+    X-RateLimit-Remaining:
+      description: Оставшееся число запросов в текущем окне
+      schema: { type: integer }
+    X-RateLimit-Reset:
+      description: UNIX-время сброса окна (секунды)
+      schema: { type: integer }
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string, example: VALIDATION_ERROR }
+            message: { type: string }
+            details:
+              type: array
+              items:
+                type: object
+                properties:
+                  field: { type: string }
+                  message: { type: string }
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        fullName: { type: string }
+        role: { type: string, enum: [USER, OPERATOR, ADMIN] }
+        phone: { type: string, nullable: true }
+        deliveryAddress: { type: string, nullable: true }
+        emailConfirmed: { type: boolean }
+        isBlocked: { type: boolean }
+        createdAt: { type: string }
+    Pizza:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        basePrice: { type: number }
+        baseCookMinutes: { type: integer }
+        status:
+          type: object
+          properties:
+            code: { type: string, enum: [ON_SALE, PAUSED, ARCHIVED] }
+            title: { type: string }
+        createdAt: { type: string }
+    OrderItem:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        orderId: { type: string, format: uuid }
+        pizzaId: { type: string, format: uuid }
+        pizzaName: { type: string }
+        sizeCm: { type: integer, enum: [25, 30, 35] }
+        quantity: { type: integer, minimum: 1, maximum: 20 }
+        itemPrice: { type: number }
+    Order:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        accountId: { type: string, format: uuid }
+        status:
+          type: object
+          properties:
+            code: { type: string, enum: [ACCEPTED, COOKING, ASSEMBLED, DELIVERING, COMPLETED, CANCELLED] }
+            title: { type: string }
+        phone: { type: string }
+        deliveryAddress: { type: string }
+        comment: { type: string, nullable: true }
+        totalPrice: { type: number }
+        cookMinutes: { type: integer, nullable: true, description: Заполнено только в статусе COOKING }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/OrderItem' }
+        createdAt: { type: string }
+  responses:
+    BadRequest:
+      description: Ошибка валидации входных данных
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Unauthorized:
+      description: Отсутствует или недействителен JWT-токен
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Forbidden:
+      description: Доступ запрещён для текущей роли (403 FORBIDDEN)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    NotFound:
+      description: Запись не найдена
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Conflict:
+      description: Конфликт бизнес-правил или уникальности
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    TooManyRequests:
+      description: Превышен лимит частоты запросов (429 TOO MANY REQUESTS)
+      headers:
+        Retry-After:
+          description: Через сколько секунд повторить запрос
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+paths:
+  /api/v1/auth/register:
+    post:
+      tags: [Auth]
+      summary: Регистрация нового пользователя (роль USER)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, fullName]
+              properties:
+                email: { type: string, example: client@pizzeria.by }
+                password: { type: string, minLength: 8, example: Secret123! }
+                fullName: { type: string, example: Сидоров Пётр Иванович }
+                phone: { type: string, example: "+375294445566" }
+                deliveryAddress: { type: string, example: г. Минск, ул. Немига, д. 5 }
+      responses:
+        '201': { description: Пользователь зарегистрирован, возвращён JWT }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: Авторизация и выдача JWT
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, example: admin@pizzeria.by }
+                password: { type: string, example: Admin12345! }
+      responses:
+        '200': { description: Успешный вход }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Выход и завершение сессии
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Сессия завершена }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /api/v1/auth/me:
+    get:
+      tags: [Auth]
+      summary: Получить профиль текущего пользователя
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Профиль пользователя }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    patch:
+      tags: [Auth]
+      summary: Обновить профиль текущего пользователя
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                fullName: { type: string }
+                phone: { type: string }
+                deliveryAddress: { type: string }
+      responses:
+        '200': { description: Профиль обновлён }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /api/v1/pizzas/statuses:
+    get:
+      tags: [Pizzas]
+      summary: Справочник статусов пицц
+      responses:
+        '200': { description: Список статусов }
+  /api/v1/pizzas/sizes:
+    get:
+      tags: [Pizzas]
+      summary: Справочник размеров пицц (25, 30, 35 см)
+      responses:
+        '200': { description: Список размеров и коэффициентов }
+  /api/v1/pizzas:
+    get:
+      tags: [Pizzas]
+      summary: Список пицц в меню (фильтры status, search)
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [ON_SALE, PAUSED, ARCHIVED] }
+        - name: search
+          in: query
+          schema: { type: string }
+      responses:
+        '200': { description: Список пицц }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    post:
+      tags: [Pizzas]
+      summary: Добавить пиццу в меню (только ADMIN)
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, description, basePrice, baseCookMinutes]
+              properties:
+                name: { type: string, example: Диабло }
+                description: { type: string, example: Острая пицца с халапеньо и пепперони }
+                basePrice: { type: number, example: 26 }
+                baseCookMinutes: { type: integer, example: 10 }
+                statusCode: { type: string, enum: [ON_SALE, PAUSED, ARCHIVED], default: ON_SALE }
+      responses:
+        '201': { description: Пицца создана }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /api/v1/pizzas/{id}:
+    get:
+      tags: [Pizzas]
+      summary: Получить карточку пиццы
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Карточка пиццы }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Pizzas]
+      summary: Обновить пиццу (только ADMIN)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                description: { type: string }
+                basePrice: { type: number }
+                baseCookMinutes: { type: integer }
+                statusCode: { type: string }
+      responses:
+        '200': { description: Пицца обновлена }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Pizzas]
+      summary: Удалить пиццу (только ADMIN)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Пицца удалена }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/orders/statuses:
+    get:
+      tags: [Orders]
+      summary: Справочник статусов заказов
+      responses:
+        '200': { description: Список статусов }
+  /api/v1/orders:
+    get:
+      tags: [Orders]
+      summary: Список заказов (USER видит свои, OPERATOR/ADMIN — все)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: status, in: query, schema: { type: string } }
+      responses:
+        '200': { description: Список заказов }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Orders]
+      summary: Создать заказ с автоматическим расчётом суммы и времени
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                phone: { type: string, example: "+375293333333" }
+                deliveryAddress: { type: string, example: г. Минск, ул. Ленина, д. 10 }
+                comment: { type: string }
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [pizzaId]
+                    properties:
+                      pizzaId: { type: string }
+                      sizeCm: { type: integer, enum: [25, 30, 35], default: 30 }
+                      quantity: { type: integer, default: 1 }
+      responses:
+        '201': { description: Заказ создан }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/orders/{id}:
+    get:
+      tags: [Orders]
+      summary: Получить заказ по ID
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Карточка заказа }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/orders/{id}/status:
+    patch:
+      tags: [Orders]
+      summary: Изменить статус заказа (OPERATOR, ADMIN)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [statusCode]
+              properties:
+                statusCode: { type: string, enum: [ACCEPTED, COOKING, ASSEMBLED, DELIVERING, COMPLETED, CANCELLED] }
+      responses:
+        '200': { description: Статус обновлён }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/orders/{id}/cancel:
+    post:
+      tags: [Orders]
+      summary: Отменить заказ (в статусе ACCEPTED)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Заказ отменён }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/orders/{id}/items:
+    post:
+      tags: [Orders]
+      summary: Добавить позицию в заказ (ACCEPTED для USER; ACCEPTED/COOKING для OPERATOR/ADMIN)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pizzaId]
+              properties:
+                pizzaId: { type: string }
+                sizeCm: { type: integer, enum: [25, 30, 35], default: 30 }
+                quantity: { type: integer, minimum: 1, maximum: 20, default: 1 }
+      responses:
+        '201': { description: Позиция добавлена, сумма и время пересчитаны }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/orders/{id}/items/{itemId}:
+    delete:
+      tags: [Orders]
+      summary: Удалить позицию из заказа
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: itemId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Позиция удалена }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/users:
+    get:
+      tags: [Users]
+      summary: Список пользователей (OPERATOR, ADMIN)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Список учётных записей }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/users/operators:
+    post:
+      tags: [Users]
+      summary: Создать учётную запись оператора (только ADMIN)
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, fullName]
+              properties:
+                email: { type: string }
+                password: { type: string }
+                fullName: { type: string }
+                phone: { type: string }
+      responses:
+        '201': { description: Оператор создан }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/users/{id}/block:
+    patch:
+      tags: [Users]
+      summary: Заблокировать/разблокировать пользователя (только ADMIN)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [isBlocked]
+              properties:
+                isBlocked: { type: boolean }
+      responses:
+        '200': { description: Статус блокировки обновлён }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/users/stats:
+    get:
+      tags: [Users]
+      summary: Сводная статистика пиццерии (только ADMIN)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Статистика по пользователям, пиццам и заказам }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/roman:
+    get:
+      tags: [Lab3]
+      summary: Перевод числа [1..3999] в римскую запись (ЛР3, вариант 27)
+      parameters:
+        - { name: number, in: query, required: true, schema: { type: integer, minimum: 1, maximum: 3999 } }
+      responses:
+        '200': { description: Успешный перевод }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    post:
+      tags: [Lab3]
+      summary: Перевод числа [1..3999] в римскую запись через JSON (ЛР3)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [number]
+              properties:
+                number: { type: integer, example: 1994 }
+      responses:
+        '200': { description: Успешный перевод }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
